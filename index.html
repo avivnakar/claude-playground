@@ -19,6 +19,11 @@ button,select,input{font:inherit;color:inherit}button{cursor:pointer}
 [hidden]{display:none!important}.off{visibility:hidden}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<script>
+window.__errs=[];
+window.addEventListener('error',function(e){window.__errs.push((e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':''));var m=document.getElementById('stMsg');if(m)m.textContent='Page error: '+window.__errs.join(' · ')});
+window.addEventListener('load',function(){if(!window.__ok){var m=document.getElementById('stMsg');if(m)m.textContent='The page script did not start. '+window.__errs.join(' · ')}});
+</script>
 </head>
 <body>
 
@@ -166,7 +171,8 @@ input[type=text]{height:44px;width:100%;border-radius:10px;border:1px solid var(
   <h1>Lens Lab</h1>
   <p>Every camera module your browser can reach, each opened on its own. Zoom runs on the camera first, then the page adds digital zoom past the camera's limit.</p>
   <button class="btn" id="go">Start camera</button>
-  <p class="note" id="stMsg"></p>
+  <p class="note" id="stMsg" role="status"></p>
+  <details id="diag" hidden style="width:100%;text-align:left"><summary class="note">Diagnostics</summary><pre id="diagTxt"></pre></details>
 </div></div>
 <div id="toast" role="status"></div>
 
@@ -207,17 +213,26 @@ function renderChips(){$('#chips').innerHTML=S.devs.map((d,i)=>{const p=S.probes
 
 function stopCam(){if(S.stream)S.stream.getTracks().forEach(t=>t.stop());S.stream=S.track=S.ic=null;v.srcObject=null}
 
+/* Asking for zoom:true also asks for the separate pan-tilt-zoom permission. Some browsers
+   (Chrome on Android among them) refuse that, so it is only an optional extra: on any
+   refusal the camera is opened again without it. */
+let ptzOk=null;
+async function gum(video){const md=navigator.mediaDevices;
+  if(sc().zoom&&ptzOk!==false){
+    try{const s=await md.getUserMedia({video:Object.assign({},video,{zoom:true}),audio:false});ptzOk=true;return s}
+    catch(e){if(e.name==='NotReadableError'||e.name==='OverconstrainedError')throw e;ptzOk=false}}
+  return md.getUserMedia({video:video,audio:false})}
+
 async function openCam(d,keep){
-  if(opening||!d)return;opening=true;const keepZ=keep?S.z:1;
+  if(opening||!d)return false;opening=true;const keepZ=keep?S.z:1;let ok=false;
   try{
     stopCam();
     const[w,h]=RES[S.res]||RES.max;
     const vc={deviceId:{exact:d.deviceId},width:{ideal:w},height:{ideal:h}};
     if(S.fps)vc.frameRate={ideal:S.fps};
-    if(sc().zoom)vc.zoom=true;
     let st;
-    try{st=await navigator.mediaDevices.getUserMedia({video:vc,audio:false})}
-    catch(e){if(e.name==='NotAllowedError'||e.name==='NotReadableError')throw e;st=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:d.deviceId}}})}
+    try{st=await gum(vc)}
+    catch(e){if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e;st=await gum({deviceId:{exact:d.deviceId}})}
     S.stream=st;S.track=st.getVideoTracks()[0];S.cur=d;LS.set('last',d.deviceId);
     S.track.addEventListener('ended',()=>toast('Camera stopped. Tap a module to reopen it.'));
     v.srcObject=st;await v.play().catch(()=>{});
@@ -228,10 +243,10 @@ async function openCam(d,keep){
     renderChips();renderMods();
     await sleep(450);readCaps();          /* Android fills capabilities in after the camera starts */
     setTimeout(()=>{if(S.track&&!S.hasZoom)readCaps()},1300);
-    loadPhoto();
-  }catch(e){toast(errText(e))}
+    loadPhoto();ok=true;
+  }catch(e){S.lastErr=e;toast(errText(e))}
   finally{opening=false}
-}
+  return ok}
 const reopen=()=>S.cur&&openCam(S.cur,true);
 
 function readCaps(){const t=S.track;if(!t)return;
@@ -393,7 +408,7 @@ function renderMods(){
 $('#modPane').addEventListener('click',e=>{if(e.target.closest('#probe'))return probeAll();const c=e.target.closest('.card');if(c)openCam(S.devs[+c.dataset.i])});
 async function probeAll(){if(opening)return;opening=true;const back=S.cur;stopCam();
   for(let i=0;i<S.devs.length;i++){const d=S.devs[i];S.probing=`Checking ${i+1} of ${S.devs.length}…`;renderMods();let st=null;
-    try{const vc={deviceId:{exact:d.deviceId}};if(sc().zoom)vc.zoom=true;st=await navigator.mediaDevices.getUserMedia({video:vc});
+    try{st=await gum({deviceId:{exact:d.deviceId}});
       const t=st.getVideoTracks()[0],pv=document.createElement('video');pv.muted=true;pv.playsInline=true;pv.srcObject=st;await pv.play().catch(()=>{});await sleep(1000);
       let th='';if(pv.videoWidth){const c=document.createElement('canvas'),k=200/Math.max(pv.videoWidth,pv.videoHeight);c.width=Math.round(pv.videoWidth*k);c.height=Math.round(pv.videoHeight*k);c.getContext('2d').drawImage(pv,0,0,c.width,c.height);th=c.toDataURL('image/jpeg',.7)}
       rec(d,t.getCapabilities?t.getCapabilities():{},t.getSettings?t.getSettings():{},th)}
@@ -416,17 +431,28 @@ function sheet(tab,stay){const sh=$('#sheet');if(!tab||(!stay&&sh.classList.cont
   document.querySelectorAll('[data-pane]').forEach(p=>p.hidden=p.dataset.pane!==tab);if(tab==='info')renderInfo()}
 
 /* ---------- start ---------- */
-function errText(e){const n=e&&e.name;return n==='NotAllowedError'?'Camera permission was refused, or this viewer blocks cameras. Open the file directly in Chrome, tap the icon left of the address, allow Camera, then try again.':n==='NotReadableError'?'The camera is busy. Close other apps using it and try again.':n==='NotFoundError'?'No camera was found.':n==='OverconstrainedError'?'That camera could not run with these settings.':'Camera error: '+(n||e)}
+const BLOCKED='Camera is blocked for this site. In Chrome, tap the icon left of the address, then Permissions (or Site settings), set Camera to Allow, and reload. If Chrome itself has no camera access, allow it in Android Settings → Apps → Chrome → Permissions.';
+function errText(e){const n=e&&e.name;return n==='NotAllowedError'?BLOCKED:n==='NotReadableError'?'The camera is busy. Close other apps using it and try again.':n==='NotFoundError'?'No camera was found.':n==='OverconstrainedError'?'That camera could not run with these settings.':'Camera error: '+(n||e)}
+async function camPerm(){try{return(await navigator.permissions.query({name:'camera'})).state}catch(e){return'not reported'}}
+async function diag(e){const md=navigator.mediaDevices;
+  $('#diagTxt').textContent=['Secure page: '+(window.isSecureContext?'yes':'no'),'Address type: '+location.protocol.replace(':',''),'Camera API: '+(md&&md.getUserMedia?'yes':'no'),
+    'Camera permission: '+await camPerm(),'Zoom-control permission: '+(ptzOk===null?'not asked':ptzOk?'granted':'refused (camera still works without it)'),
+    'Last error: '+(e?e.name+(e.message?' – '+e.message:''):'none')].concat(window.__errs.length?['Page errors: '+window.__errs.join(' · ')]:[]).join('\n');
+  $('#diag').hidden=false}
 async function start(){const msg=$('#stMsg'),go=$('#go');
-  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){msg.textContent='Camera access is not available here. Open this file directly in Chrome, or from an https address.';return}
-  go.disabled=true;go.textContent='Starting…';msg.textContent='';
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){msg.textContent='Camera access is not available here: the page must be opened from an https address (or as a file in Chrome).';diag();return}
+  go.disabled=true;go.textContent='Starting…';msg.textContent='Asking for camera permission…';
+  const slow=setTimeout(()=>{msg.textContent='Still waiting for the camera. If no permission prompt appeared, the site or Chrome may be blocked from the camera. '+BLOCKED.slice(BLOCKED.indexOf('In Chrome'));diag()},6000);
   try{const last=LS.get('last',null);let st;
-    try{st=await navigator.mediaDevices.getUserMedia({video:last?{deviceId:{exact:last}}:{facingMode:{ideal:'environment'}}})}
-    catch(e){if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e;st=await navigator.mediaDevices.getUserMedia({video:true})}
+    try{st=await navigator.mediaDevices.getUserMedia({video:last?{deviceId:{exact:last}}:{facingMode:{ideal:'environment'}},audio:false})}
+    catch(e){if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e;st=await navigator.mediaDevices.getUserMedia({video:true,audio:false})}
+    clearTimeout(slow);msg.textContent='Opening camera…';
     const id=st.getVideoTracks()[0].getSettings().deviceId;st.getTracks().forEach(t=>t.stop());
     await listDevs();const d=S.devs.find(x=>x.deviceId===id)||S.devs[0];
-    $('#start').hidden=true;vf.classList.toggle('grid',S.grid);if(d)await openCam(d)}
-  catch(e){msg.textContent=errText(e);go.disabled=false;go.textContent='Try again'}}
+    if(!d)throw Object.assign(new Error('The browser listed no cameras'),{name:'NotFoundError'});
+    if(!(await openCam(d)))throw S.lastErr||new Error('Camera did not open');
+    $('#start').hidden=true;vf.classList.toggle('grid',S.grid);msg.textContent=''}
+  catch(e){clearTimeout(slow);msg.textContent=errText(e);go.disabled=false;go.textContent='Try again';diag(e)}}
 
 $('#go').addEventListener('click',start);
 $('#chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(b)openCam(S.devs[+b.dataset.i])});
@@ -443,6 +469,7 @@ if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener)navigator.med
 v.addEventListener('resize',()=>{clampPan();xf()});
 const ro=new ResizeObserver(()=>{clampPan();xf()});ro.observe(vf);
 renderPresets();
+window.__ok=true;
 }
 </script>
 </body>
