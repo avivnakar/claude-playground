@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lens Lab Camera</title>
+<meta name="theme-color" content="#000000">
+<style>
+/* VOICE: a pro viewfinder: quiet black glass, precise numbers
+   IDEA: the phone's own camera app, but every module the browser can see is exposed on its own
+   PICTURE: the live frame, edge to edge
+   COLOUR and TYPE: black, white text, signal yellow for camera zoom, cyan for page zoom; system UI type
+   LAYOUT: module chips on top, zoom readout + bar + presets + shutter at the bottom, controls in a sheet */
+:root{--ink:#f4f4f1;--dim:#a3a39e;--glass:rgba(22,22,22,.7);--line:rgba(255,255,255,.16);--acc:#ffd60a;--dig:#4cc3ff;color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
+button,select,input{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+[hidden]{display:none!important}.off{visibility:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#vf{position:fixed;inset:0;overflow:hidden;touch-action:none;background:#000}
+#v{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:50% 50%}
+#grid{position:absolute;inset:0;pointer-events:none;display:none;background:linear-gradient(90deg,transparent calc(33.33% - .5px),#fff6 0 calc(33.33% + .5px),transparent 0 calc(66.66% - .5px),#fff6 0 calc(66.66% + .5px),transparent 0),linear-gradient(transparent calc(33.33% - .5px),#fff6 0 calc(33.33% + .5px),transparent 0 calc(66.66% - .5px),#fff6 0 calc(66.66% + .5px),transparent 0)}
+#vf.grid #grid{display:block}
+#ring{position:absolute;width:76px;height:76px;margin:-38px 0 0 -38px;border:2px solid var(--acc);border-radius:50%;pointer-events:none;opacity:0;transition:opacity .35s,transform .3s}
+#ring.on{opacity:1;transform:scale(.82)}
+#fx{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+#fx.on{opacity:.7;transition:none}
+</style>
+<div id="vf"><video id="v" playsinline muted autoplay></video><div id="grid"></div><div id="ring"></div><div id="fx"></div></div>
+
+<style>
+#top{position:fixed;inset:0 0 auto;z-index:3;display:flex;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top) + 10px) 10px 16px;background:linear-gradient(#000c,#0000)}
+.chips{display:flex;gap:6px;overflow-x:auto;flex:1;scrollbar-width:none;padding:2px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;height:42px;padding:0 15px;border-radius:999px;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(10px);display:inline-flex;align-items:center;gap:7px;white-space:nowrap;font-weight:600}
+.chip small{color:var(--dim);font-size:12px;font-weight:500}
+.chip[aria-pressed=true]{background:var(--ink);color:#000;border-color:var(--ink)}
+.chip[aria-pressed=true] small{color:#555}
+.ib{flex:none;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--glass);display:grid;place-items:center}
+</style>
+<header id="top">
+  <div class="chips" id="chips" aria-label="Camera modules"></div>
+  <button class="ib" id="fsBtn" aria-label="Full screen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</header>
+
+<style>
+#bot{position:fixed;inset:auto 0 0;z-index:3;padding:34px 14px calc(env(safe-area-inset-bottom) + 12px);background:linear-gradient(#0000,#000d 38%);display:grid;gap:12px;justify-items:center}
+.zr{text-align:center}
+#zbig{font-size:36px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1}
+#zsub{font-size:13px;color:var(--dim);display:flex;gap:14px;justify-content:center;margin-top:5px}
+#zsub b{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.zwrap{width:min(560px,100%);position:relative;padding-top:4px}
+.zbar{height:6px;margin:0 14px;border-radius:3px;display:flex;overflow:hidden;background:#333}
+.zbar i{display:block;height:100%}
+#segC{background:var(--acc)}#segD{background:repeating-linear-gradient(90deg,var(--dig) 0 6px,#4cc3ff55 6px 9px)}
+#zs{position:absolute;left:0;right:0;top:-15px;width:100%;height:44px;margin:0;background:none;-webkit-appearance:none;appearance:none}
+#zs::-webkit-slider-runnable-track{background:none;height:44px}
+#zs::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;margin-top:8px;border-radius:50%;background:#fff;border:3px solid #000;box-shadow:0 0 0 1px #fff9}
+#zs::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#fff;border:3px solid #000}
+#zs::-moz-range-track{background:none}
+.zlab{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--dim);margin:10px 4px 0;font-variant-numeric:tabular-nums}
+#zmid{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.pre{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.pb{min-width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--glass);font-size:13px;font-weight:700;padding:0 6px;font-variant-numeric:tabular-nums}
+.pb.on{background:var(--acc);color:#000;border-color:var(--acc)}
+.pb.dg{border-color:#4cc3ff88}
+.act{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:center;width:min(500px,100%);justify-items:center}
+.ab{display:grid;justify-items:center;gap:4px;background:none;border:0;padding:0;font-size:12px;color:var(--ink)}
+.ab .ic{width:46px;height:46px;border-radius:50%;background:var(--glass);border:1px solid var(--line);display:grid;place-items:center}
+.ab[aria-pressed=true] .ic{background:var(--acc);color:#000;border-color:var(--acc)}
+.shut{width:74px;height:74px;border-radius:50%;border:4px solid #fff;background:none;padding:5px}
+.shut::after{content:"";display:block;width:100%;height:100%;border-radius:50%;background:#fff;transition:transform .12s}
+.shut:active::after{transform:scale(.86)}
+</style>
+<footer id="bot">
+  <div class="zr">
+    <div id="zbig">1.0×</div>
+    <div id="zsub"><span><i class="dot" style="background:var(--acc)"></i>camera <b id="zc">–</b></span><span><i class="dot" style="background:var(--dig)"></i>page <b id="zd">1.0×</b></span></div>
+  </div>
+  <div class="zwrap">
+    <div class="zbar"><i id="segC" style="width:100%"></i><i id="segD"></i></div>
+    <input type="range" id="zs" min="0" max="1000" value="0" aria-label="Zoom">
+    <div class="zlab"><span id="zlo">1×</span><span id="zmid"></span><span id="zhi">8×</span></div>
+  </div>
+  <div class="pre" id="pre"></div>
+  <div class="act">
+    <button class="ab" id="modBtn"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="7" r="3.5"/><circle cx="8" cy="17" r="3.5"/><circle cx="17" cy="12" r="3.5"/></svg></span>Modules</button>
+    <button class="ab" id="setBtn"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>Controls</button>
+    <button class="shut" id="shut" aria-label="Save the frame as shown"></button>
+    <button class="ab" id="hiBtn"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg></span>Full-res</button>
+    <button class="ab off" id="torchBtn" aria-pressed="false"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M13 2 5 14h6l-1 8 8-12h-6z"/></svg></span>Torch</button>
+  </div>
+</footer>
+
+<style>
+#sheet{position:fixed;z-index:5;inset:auto 0 0;max-height:64vh;display:flex;flex-direction:column;background:rgba(17,17,17,.94);backdrop-filter:blur(18px);border-top:1px solid var(--line);border-radius:18px 18px 0 0;transform:translateY(104%);transition:transform .25s ease;padding-bottom:env(safe-area-inset-bottom)}
+#sheet.open{transform:none}
+@media(min-width:900px){#sheet{inset:0 0 0 auto;width:390px;max-height:none;border-radius:0;border-top:0;border-left:1px solid var(--line);transform:translateX(104%)}}
+.sh-h{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.tabs{display:flex;gap:4px;flex:1}
+.tab{height:40px;padding:0 14px;border-radius:999px;border:0;background:none;color:var(--dim);font-weight:600}
+.tab[aria-selected=true]{background:#ffffff22;color:var(--ink)}
+.sh-b{overflow-y:auto;padding:4px 16px 24px;overscroll-behavior:contain}
+.sh-b h3{font-size:13px;color:var(--dim);font-weight:600;margin:18px 0 6px}
+.ctl{padding:8px 0}
+.lr{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.lr small,.note{font-size:13px;color:var(--dim)}
+.lr output{color:var(--acc);font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.ctl input[type=range]{width:100%;height:36px;margin:2px 0 0;accent-color:var(--acc)}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.seg button{min-height:40px;padding:0 13px;border-radius:10px;border:1px solid var(--line);background:#ffffff12}
+.seg button[aria-pressed=true]{background:var(--acc);color:#000;border-color:var(--acc);font-weight:600}
+.sw{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:48px}
+select{height:42px;border-radius:10px;border:1px solid var(--line);background:#222;padding:0 10px;font-size:16px}
+.tg{flex:none;width:52px;height:32px;border-radius:16px;border:0;background:#444;position:relative}
+.tg::after{content:"";position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .2s}
+.tg[aria-checked=true]{background:var(--acc)}.tg[aria-checked=true]::after{transform:translateX(20px);background:#000}
+.btn{min-height:46px;padding:0 18px;border-radius:12px;border:0;background:var(--ink);color:#000;font-weight:700}
+.btn:disabled{opacity:.6}
+.cards{display:grid;gap:10px;margin-top:12px}
+.card{display:grid;grid-template-columns:104px minmax(0,1fr);gap:12px;align-items:start;padding:10px;border-radius:14px;border:1px solid var(--line);background:#ffffff0a;text-align:left;width:100%}
+.card[aria-current=true]{border-color:var(--acc);background:#ffd60a14}
+.th{display:block;width:104px;height:78px;border-radius:8px;background:#222 center/cover no-repeat}
+.card b{display:block;font-size:16px}.card small{display:block;color:var(--dim);font-size:12.5px;line-height:1.4;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:500;color:var(--dim);padding:6px 10px 6px 0;vertical-align:top;width:42%}
+td{padding:6px 0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+pre{font-size:12px;background:#0009;padding:10px;border-radius:8px;overflow:auto;max-height:260px;white-space:pre-wrap;word-break:break-all;margin:0}
+input[type=text]{height:44px;width:100%;border-radius:10px;border:1px solid var(--line);background:#222;padding:0 12px;font-size:16px}
+</style>
+<section id="sheet" aria-label="Camera settings">
+  <div class="sh-h">
+    <div class="tabs" role="tablist"><button class="tab" role="tab" data-tab="ctl">Controls</button><button class="tab" role="tab" data-tab="mod">Modules</button><button class="tab" role="tab" data-tab="info">Info</button></div>
+    <button class="ib" id="shClose" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="sh-b"><div data-pane="ctl" id="ctlPane"></div><div data-pane="mod" id="modPane" hidden></div><div data-pane="info" id="infoPane" hidden></div></div>
+</section>
+
+<style>
+#start{position:fixed;inset:0;z-index:9;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 36%,#232320,#000 68%);overflow:auto}
+.st{max-width:430px;text-align:center;display:grid;gap:14px;justify-items:center}
+.st h1{font-size:40px;line-height:1.05;margin:4px 0 0;letter-spacing:-.02em}
+.st p{margin:0;color:#d6d6d0;font-size:16px}
+.pick{fill:none;stroke:var(--acc);stroke-width:3;opacity:0;animation:pick 4.8s infinite}
+@keyframes pick{0%,20%{opacity:1}26%,100%{opacity:0}}
+#toast{position:fixed;z-index:10;left:50%;top:calc(env(safe-area-inset-top) + 74px);transform:translateX(-50%);background:#000d;border:1px solid var(--line);padding:10px 14px;border-radius:12px;font-size:14px;max-width:90vw;text-align:center;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
+</style>
+<div id="start"><div class="st">
+  <svg viewBox="0 0 200 220" width="170" height="187" aria-hidden="true">
+    <defs>
+      <radialGradient id="gl" cx="38%" cy="34%" r="72%"><stop offset="0" stop-color="#40506e"/><stop offset=".45" stop-color="#0d121c"/><stop offset="1" stop-color="#000"/></radialGradient>
+      <g id="ln"><circle r="31" fill="#1c1c1b" stroke="#4d4d4a" stroke-width="2"/><circle r="23" fill="url(#gl)"/><circle r="9" fill="#04060b" stroke="#1f2636"/><ellipse cx="-8" cy="-10" rx="6.5" ry="3.5" fill="#fff" opacity=".35" transform="rotate(-35 -8 -10)"/></g>
+    </defs>
+    <use href="#ln" x="62" y="40"/><use href="#ln" x="62" y="110"/><use href="#ln" x="62" y="180"/><use href="#ln" x="140" y="75"/>
+    <circle cx="140" cy="142" r="7" fill="#efe8cc" opacity=".85"/>
+    <circle class="pick" cx="62" cy="40" r="36"/><circle class="pick" cx="62" cy="110" r="36" style="animation-delay:1.2s"/><circle class="pick" cx="62" cy="180" r="36" style="animation-delay:2.4s"/><circle class="pick" cx="140" cy="75" r="36" style="animation-delay:3.6s"/>
+  </svg>
+  <h1>Lens Lab</h1>
+  <p>Every camera module your browser can reach, each opened on its own. Zoom runs on the camera first, then the page adds digital zoom past the camera's limit.</p>
+  <button class="btn" id="go">Start camera</button>
+  <p class="note" id="stMsg"></p>
+</div></div>
+<div id="toast" role="status"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const v=$('#v'),vf=$('#vf');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const fz=z=>z==null||isNaN(z)?'–':z<10?(Math.round(z*10)/10).toFixed(1):String(Math.round(z));
+const LS={get(k,d){try{const x=localStorage.getItem('lenslab.'+k);return x==null?d:JSON.parse(x)}catch(e){return d}},set(k,x){try{localStorage.setItem('lenslab.'+k,JSON.stringify(x))}catch(e){}}};
+const RES={max:[4096,3072,'Highest available'],'2160':[3840,2160,'4K (2160p)'],'1080':[1920,1080,'1080p'],'720':[1280,720,'720p']};
+const S={devs:[],cur:null,stream:null,track:null,caps:{},set:{},photo:null,ic:null,tab:null,probing:'',
+  z:1,dz:1,tx:0,ty:0,camMin:1,camMax:1,camStep:.1,hasZoom:false,lastZ:null,
+  digMax:LS.get('digMax',8),useCam:LS.get('useCam',true),res:LS.get('res','max'),fps:LS.get('fps',0),
+  grid:LS.get('grid',false),mirror:false,flash:'off',names:LS.get('names',{}),probes:LS.get('probes',{})};
+let opening=false;
+const sc=()=>navigator.mediaDevices&&navigator.mediaDevices.getSupportedConstraints?navigator.mediaDevices.getSupportedConstraints():{};
+const hasT=c=>c&&(c.torch===true||(Array.isArray(c.torch)&&c.torch.includes(true)));
+
+let tT;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tT);tT=setTimeout(()=>t.classList.remove('on'),2800)}
+
+/* ---------- module naming ---------- */
+function meta(d){const L=d.label||'',i=S.devs.indexOf(d),m=L.match(/camera2?\s*(\d+)/i),p=S.probes[d.deviceId]||{};
+  const f=p.facing||(/front|user/i.test(L)?'user':/back|rear|environment/i.test(L)?'environment':'');
+  return{num:m?m[1]:String(i+1),facing:f,label:L||'Camera '+(i+1)}}
+function nameOf(d){if(!d)return'Camera';if(S.names[d.deviceId])return S.names[d.deviceId];const m=meta(d);return(m.facing==='user'?'Selfie':m.facing==='environment'?'Back':'Camera')+' '+m.num}
+function rec(d,c,s,thumb){if(!d)return;const o=S.probes[d.deviceId]||{};
+  Object.assign(o,{seen:1,err:'',facing:s.facingMode||o.facing||'',maxW:c.width&&c.width.max||o.maxW,maxH:c.height&&c.height.max||o.maxH,
+    zMin:c.zoom?c.zoom.min:o.zMin,zMax:c.zoom?c.zoom.max:o.zMax,fps:c.frameRate&&c.frameRate.max||o.fps,focus:c.focusMode||o.focus||[],torch:hasT(c)||!!o.torch});
+  if(thumb)o.thumb=thumb;S.probes[d.deviceId]=o;LS.set('probes',S.probes)}
+
+/* ---------- devices ---------- */
+async function listDevs(){const all=await navigator.mediaDevices.enumerateDevices();S.devs=all.filter(d=>d.kind==='videoinput');renderChips();renderMods()}
+function renderChips(){$('#chips').innerHTML=S.devs.map((d,i)=>{const p=S.probes[d.deviceId]||{};
+  return`<button class="chip" data-i="${i}" aria-pressed="${!!S.cur&&S.cur.deviceId===d.deviceId}">${esc(nameOf(d))}${p.zMax>p.zMin?`<small>${fz(p.zMin)}–${fz(p.zMax)}×</small>`:''}</button>`}).join('')}
+
+function stopCam(){if(S.stream)S.stream.getTracks().forEach(t=>t.stop());S.stream=S.track=S.ic=null;v.srcObject=null}
+
+async function openCam(d,keep){
+  if(opening||!d)return;opening=true;const keepZ=keep?S.z:1;
+  try{
+    stopCam();
+    const[w,h]=RES[S.res]||RES.max;
+    const vc={deviceId:{exact:d.deviceId},width:{ideal:w},height:{ideal:h}};
+    if(S.fps)vc.frameRate={ideal:S.fps};
+    if(sc().zoom)vc.zoom=true;
+    let st;
+    try{st=await navigator.mediaDevices.getUserMedia({video:vc,audio:false})}
+    catch(e){if(e.name==='NotAllowedError'||e.name==='NotReadableError')throw e;st=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:d.deviceId}}})}
+    S.stream=st;S.track=st.getVideoTracks()[0];S.cur=d;LS.set('last',d.deviceId);
+    S.track.addEventListener('ended',()=>toast('Camera stopped. Tap a module to reopen it.'));
+    v.srcObject=st;await v.play().catch(()=>{});
+    S.z=keepZ;S.dz=1;S.tx=S.ty=0;S.lastZ=null;
+    S.set=S.track.getSettings?S.track.getSettings():{};
+    S.mirror=(S.set.facingMode||meta(d).facing)==='user';
+    readCaps();
+    renderChips();renderMods();
+    await sleep(450);readCaps();          /* Android fills capabilities in after the camera starts */
+    setTimeout(()=>{if(S.track&&!S.hasZoom)readCaps()},1300);
+    loadPhoto();
+  }catch(e){toast(errText(e))}
+  finally{opening=false}
+}
+const reopen=()=>S.cur&&openCam(S.cur,true);
+
+function readCaps(){const t=S.track;if(!t)return;
+  S.caps=t.getCapabilities?t.getCapabilities():{};S.set=t.getSettings?t.getSettings():{};
+  const zc=S.caps.zoom;S.hasZoom=!!(zc&&zc.max>zc.min);
+  if(S.hasZoom){S.camMin=zc.min;S.camMax=zc.max;S.camStep=zc.step||.1}else{S.camMin=S.camMax=1;S.camStep=.1}
+  rec(S.cur,S.caps,S.set);
+  renderCtl();renderInfo();renderPresets();setZoom(S.z,true);
+  $('#torchBtn').classList.toggle('off',!hasT(S.caps));xf()}
+
+/* ---------- constraint queue (one in flight, latest wins) ---------- */
+let busy=false,want={};
+function applyC(o){Object.assign(want,o);if(!busy)pump()}
+async function pump(){busy=true;
+  while(S.track&&Object.keys(want).length){const o=want;want={};
+    try{await S.track.applyConstraints({advanced:[o]})}
+    catch(e){const k=Object.keys(o).filter(x=>x!=='zoom');if(k.length)toast('The camera refused: '+k.join(', '))}}
+  busy=false;refresh()}
+function refresh(){if(!S.track)return;S.set=S.track.getSettings?S.track.getSettings():{};
+  document.querySelectorAll('#ctlPane .seg[data-k]').forEach(g=>{const k=g.dataset.k;g.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(String(S.set[k])===b.dataset.v)))});
+  document.querySelectorAll('#ctlPane .tg[data-k]').forEach(b=>b.setAttribute('aria-checked',String(!!S.set[b.dataset.k])));
+  document.querySelectorAll('#ctlPane input[type=range][data-k]').forEach(r=>{const k=r.dataset.k;if(document.activeElement!==r&&S.set[k]!=null){r.value=v2t(k,S.set[k]);$('#o_'+k).textContent=NUM[k][1](S.set[k])}});
+  $('#torchBtn').setAttribute('aria-pressed',String(!!S.set.torch));renderInfo()}
+
+/* ---------- zoom: camera first, then page ---------- */
+const zLo=()=>S.useCam&&S.hasZoom?S.camMin:1;
+const camHi=()=>S.useCam&&S.hasZoom?S.camMax:1;
+const zHi=()=>camHi()*S.digMax;
+function setZoom(z,force,fromSlider){
+  z=clamp(z,zLo(),zHi());const ch=camHi(),dz=z>ch?z/ch:1;
+  if(S.hasZoom&&S.track){let t=S.useCam?Math.min(z,ch):clamp(1,S.camMin,S.camMax);
+    t=clamp(S.camMin+Math.round((t-S.camMin)/S.camStep)*S.camStep,S.camMin,S.camMax);t=+t.toFixed(4);
+    if(force||t!==S.lastZ){S.lastZ=t;applyC({zoom:t})}}
+  if(S.dz>0&&dz!==S.dz){const k=dz/S.dz;S.tx*=k;S.ty*=k}
+  S.z=z;S.dz=dz;clampPan();xf();zoomUI(fromSlider)}
+function zoomUI(fromSlider){
+  const lo=zLo(),hi=zHi(),ch=camHi(),L=Math.log(hi/lo)||1,cf=Math.log(ch/lo)/L;
+  $('#segC').style.width=(cf*100)+'%';$('#segD').style.width=((1-cf)*100)+'%';
+  if(!fromSlider)$('#zs').value=Math.round(Math.log(S.z/lo)/L*1000);
+  $('#zbig').textContent=fz(S.z)+'×';
+  $('#zc').textContent=S.hasZoom?(S.useCam?fz(Math.min(S.z,ch))+'×':'off'):'none';
+  $('#zd').textContent=fz(S.dz)+'×';$('#zlo').textContent=fz(lo)+'×';$('#zhi').textContent=fz(hi)+'×';
+  $('#zmid').textContent=!S.hasZoom?'no camera zoom on this module: page zoom only':!S.useCam?'camera zoom off: page zoom only':S.dz>1?`camera at its ${fz(ch)}× limit, page zoom now`:`camera zoom to ${fz(ch)}×, then page zoom`;
+  document.querySelectorAll('.pb').forEach(b=>{const p=+b.dataset.z;b.classList.toggle('on',Math.abs(S.z-p)/p<.03)})}
+function renderPresets(){const lo=zLo(),hi=zHi(),ch=camHi();
+  let p=[lo<.99?+lo.toFixed(2):null,1,2,3,5,10,30,100].filter(x=>x&&x>=lo-1e-6&&x<=hi+1e-6);
+  for(const d of[2,30,3])if(p.length>6)p=p.filter(x=>x!==d);
+  $('#pre').innerHTML=p.map(x=>`<button class="pb${x>ch+1e-6?' dg':''}" data-z="${x}" aria-label="Zoom ${fz(x)} times">${x<1||x%1?x.toFixed(1):x}×</button>`).join('');zoomUI()}
+
+/* ---------- page-side transform ---------- */
+function cr(){const W=vf.clientWidth,H=vf.clientHeight,vw=v.videoWidth||W,vh=v.videoHeight||H,k=Math.min(W/vw,H/vh);return{W,H,vw,vh,k,cw:vw*k,ch:vh*k}}
+function clampPan(){const r=cr(),s=S.dz,mx=Math.max(0,(r.cw*s-r.W)/2),my=Math.max(0,(r.ch*s-r.H)/2);S.tx=clamp(S.tx,-mx,mx);S.ty=clamp(S.ty,-my,my)}
+function xf(){v.style.transform=`translate(${S.tx}px,${S.ty}px) scale(${S.dz*(S.mirror?-1:1)},${S.dz})`}
+
+/* ---------- gestures: pinch zoom, drag to pan, tap to focus ---------- */
+const P=new Map();let G=null;const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)||1;
+function gStart(){const a=[...P.values()];G=a.length>=2?{m:'pinch',d0:dist(a[0],a[1]),z0:S.z}:a.length?{m:'pan',x0:a[0].x,y0:a[0].y,tx0:S.tx,ty0:S.ty,tap:true,t0:performance.now()}:null}
+vf.addEventListener('pointerdown',e=>{try{vf.setPointerCapture(e.pointerId)}catch(_){}P.set(e.pointerId,{x:e.clientX,y:e.clientY});gStart()});
+vf.addEventListener('pointermove',e=>{if(!P.has(e.pointerId)||!G)return;P.set(e.pointerId,{x:e.clientX,y:e.clientY});const a=[...P.values()];
+  if(G.m==='pinch'&&a.length>=2)setZoom(G.z0*dist(a[0],a[1])/G.d0);
+  else if(G.m==='pan'){const dx=a[0].x-G.x0,dy=a[0].y-G.y0;if(Math.hypot(dx,dy)>10)G.tap=false;if(S.dz>1){S.tx=G.tx0+dx;S.ty=G.ty0+dy;clampPan();xf()}}});
+function pEnd(e){if(!P.has(e.pointerId))return;P.delete(e.pointerId);const was=G&&G.m;
+  if(was==='pan'&&G.tap&&!P.size&&performance.now()-G.t0<350)tapFocus(e.clientX,e.clientY);
+  if(P.size){gStart();if(was==='pinch'&&G)G.tap=false}else G=null}
+vf.addEventListener('pointerup',pEnd);vf.addEventListener('pointercancel',pEnd);
+vf.addEventListener('wheel',e=>{e.preventDefault();setZoom(S.z*Math.exp(-e.deltaY*.0015))},{passive:false});
+function tapFocus(x,y){if(!S.track)return;const b=vf.getBoundingClientRect(),r=cr();
+  let px=(x-b.left-r.W/2-S.tx)/S.dz,py=(y-b.top-r.H/2-S.ty)/S.dz;if(S.mirror)px=-px;
+  const nx=px/r.cw+.5,ny=py/r.ch+.5;if(nx<0||nx>1||ny<0||ny>1)return;
+  const ring=$('#ring');ring.style.left=(x-b.left)+'px';ring.style.top=(y-b.top)+'px';ring.classList.remove('on');void ring.offsetWidth;ring.classList.add('on');setTimeout(()=>ring.classList.remove('on'),900);
+  if(!sc().pointsOfInterest){toast('This browser has no tap-to-focus');return}
+  const o={pointsOfInterest:[{x:+nx.toFixed(4),y:+ny.toFixed(4)}]},fm=S.caps.focusMode||[];
+  if(fm.includes('single-shot'))o.focusMode='single-shot';else if(fm.includes('continuous'))o.focusMode='continuous';
+  applyC(o)}
+
+/* ---------- controls sheet ---------- */
+const NUM={
+  exposureCompensation:['Exposure compensation',x=>(x>0?'+':'')+x.toFixed(1)],
+  exposureTime:['Shutter speed',x=>{const s=x/1e4;return s>=1?s.toFixed(1)+' s':'1/'+Math.round(1/s)+' s'},'exposureMode',1],
+  iso:['ISO',x=>String(Math.round(x)),'exposureMode',1],
+  focusDistance:['Focus distance',x=>x.toFixed(2),'focusMode',0],
+  colorTemperature:['Colour temperature',x=>Math.round(x)+' K','whiteBalanceMode',0],
+  brightness:['Brightness',x=>String(Math.round(x))],contrast:['Contrast',x=>String(Math.round(x))],
+  saturation:['Saturation',x=>String(Math.round(x))],sharpness:['Sharpness',x=>String(Math.round(x))],
+  pan:['Pan',x=>String(Math.round(x))],tilt:['Tilt',x=>String(Math.round(x))]};
+const ENUM={focusMode:'Focus mode',exposureMode:'Exposure mode',whiteBalanceMode:'White balance mode'};
+const BOOL={backgroundBlur:'Background blur',faceFraming:'Face framing',eyeGazeCorrection:'Eye-gaze correction'};
+function t2v(k,t){const c=S.caps[k],lg=NUM[k][3]&&c.min>0;let x=lg?c.min*Math.pow(c.max/c.min,t/1000):c.min+(c.max-c.min)*t/1000;
+  if(c.step)x=c.min+Math.round((x-c.min)/c.step)*c.step;return clamp(x,c.min,c.max)}
+function v2t(k,x){const c=S.caps[k];if(!c||x==null||isNaN(x))return 500;const lg=NUM[k][3]&&c.min>0;
+  return Math.round(1000*clamp(lg?Math.log(x/c.min)/Math.log(c.max/c.min):(x-c.min)/((c.max-c.min)||1),0,1))}
+const sw=(id,label,on,note,k)=>`<div class="sw"><span><label for="${id}">${label}</label>${note?`<br><small class="note">${note}</small>`:''}</span><button class="tg" role="switch" id="${id}"${k?` data-k="${k}"`:''} aria-checked="${!!on}"></button></div>`;
+function renderCtl(){const c=S.caps,s=S.set;let img='';
+  for(const k in ENUM){const o=c[k];if(Array.isArray(o)&&o.length>1)img+=`<div class="ctl"><div class="lr"><span>${ENUM[k]}</span></div><div class="seg" data-k="${k}">${o.map(x=>`<button data-v="${esc(x)}" aria-pressed="${s[k]===x}">${esc(x)}</button>`).join('')}</div></div>`}
+  for(const k in NUM){const o=c[k];if(o&&typeof o.max==='number'&&o.max>o.min){const cur=s[k]!=null?s[k]:(o.min+o.max)/2,mk=NUM[k][2],man=mk&&(c[mk]||[]).includes('manual');
+    img+=`<div class="ctl"><div class="lr"><label for="n_${k}">${NUM[k][0]}${man?` <small>switches ${ENUM[mk].toLowerCase()} to manual</small>`:''}</label><output id="o_${k}">${NUM[k][1](cur)}</output></div><input type="range" id="n_${k}" data-k="${k}" min="0" max="1000" value="${v2t(k,cur)}"></div>`}}
+  for(const k in BOOL){const o=c[k];if(Array.isArray(o)&&o.includes(true)&&o.includes(false))img+=sw('b_'+k,BOOL[k],!!s[k],'',k)}
+  if(hasT(c))img+=sw('b_torch','Torch',!!s.torch,'','torch');
+  const fmax=c.frameRate&&c.frameRate.max;
+  $('#ctlPane').innerHTML=`<h3>Zoom</h3>`
+    +sw('useCam','Use camera zoom first',S.useCam,S.hasZoom?`This module reports ${fz(S.camMin)}–${fz(S.camMax)}× from the camera`:'This module reports no camera zoom')
+    +`<div class="sw"><label for="digMax">Page zoom past the camera limit</label><select id="digMax">${[1,2,4,8,16,32].map(x=>`<option value="${x}"${x==S.digMax?' selected':''}>up to ${x}×</option>`).join('')}</select></div>`
+    +`<h3>Image</h3>`+(img||`<p class="note">This module exposes no manual image controls to the browser.</p>`)
+    +`<h3>Stream</h3><div class="sw"><label for="res">Resolution</label><select id="res">${Object.entries(RES).map(([k,x])=>`<option value="${k}"${k===S.res?' selected':''}>${x[2]}</option>`).join('')}</select></div>`
+    +(fmax?`<div class="sw"><label for="fps">Frame rate</label><select id="fps">${[0,24,30,60,120].filter(x=>!x||x<=fmax+.5).map(x=>`<option value="${x}"${x==S.fps?' selected':''}>${x?x+' fps':'Auto'}</option>`).join('')}</select></div>`:'')
+    +`<p class="note">Higher resolution gives page zoom more real pixels to work with.</p>`
+    +sw('mirror','Mirror preview',S.mirror)+sw('grid','Grid',S.grid)
+    +`<h3>Full-res photo</h3><div id="photoBox" class="note">Checking photo support…</div>`;
+  renderPhoto()}
+$('#ctlPane').addEventListener('input',e=>{const t=e.target;if(t.type!=='range'||!t.dataset.k)return;const k=t.dataset.k,x=t2v(k,+t.value);
+  $('#o_'+k).textContent=NUM[k][1](x);const o={[k]:x},mk=NUM[k][2];if(mk&&(S.caps[mk]||[]).includes('manual'))o[mk]='manual';applyC(o)});
+$('#ctlPane').addEventListener('change',e=>{const t=e.target;
+  if(t.id==='digMax'){S.digMax=+t.value;LS.set('digMax',S.digMax);renderPresets();setZoom(S.z)}
+  if(t.id==='res'){S.res=t.value;LS.set('res',S.res);reopen()}
+  if(t.id==='fps'){S.fps=+t.value;LS.set('fps',S.fps);reopen()}});
+$('#ctlPane').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const g=b.closest('.seg');
+  if(g&&g.id==='flash'){S.flash=b.dataset.f;g.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));return}
+  if(g&&g.dataset.k){applyC({[g.dataset.k]:b.dataset.v});return}
+  if(!b.classList.contains('tg'))return;const on=b.getAttribute('aria-checked')!=='true';b.setAttribute('aria-checked',String(on));
+  if(b.dataset.k){applyC({[b.dataset.k]:on});return}
+  if(b.id==='useCam'){S.useCam=on;LS.set('useCam',on);renderPresets();setZoom(S.z,true)}
+  if(b.id==='mirror'){S.mirror=on;xf()}
+  if(b.id==='grid'){S.grid=on;LS.set('grid',on);vf.classList.toggle('grid',on)}});
+
+/* ---------- photo + frame capture ---------- */
+async function loadPhoto(){S.photo=null;S.ic=null;
+  if('ImageCapture' in window&&S.track){try{S.ic=new ImageCapture(S.track);S.photo=await S.ic.getPhotoCapabilities()}catch(e){S.photo=null}}renderPhoto()}
+function renderPhoto(){const b=$('#photoBox'),has='ImageCapture' in window;$('#hiBtn').classList.toggle('off',!has);if(!b)return;const p=S.photo;
+  if(!p){b.textContent=has?'This module did not report photo settings. Full-res will try the camera defaults.':'This browser has no full-res photo API. The shutter still saves the frame as shown.';return}
+  const W=p.imageWidth&&p.imageWidth.max,H=p.imageHeight&&p.imageHeight.max,fl=p.fillLightMode||[];
+  if(!fl.includes(S.flash))S.flash=fl.includes('off')?'off':(fl[0]||'off');
+  b.innerHTML=`<p>Largest photo from this module: ${W&&H?`${W}×${H}`:'not reported'}. Camera zoom is applied to it; page zoom is not, so crop it yourself if you went past the camera limit.</p>`
+    +(fl.length>1?`<div class="ctl"><div class="lr"><span style="color:var(--ink)">Flash</span></div><div class="seg" id="flash">${fl.map(x=>`<button data-f="${esc(x)}" aria-pressed="${x===S.flash}">${esc(x)}</button>`).join('')}</div></div>`:'')}
+function fname(kind){const t=new Date(),p=n=>String(n).padStart(2,'0');
+  return`${nameOf(S.cur).replace(/[^\w-]+/g,'-')}_${fz(S.z)}x_${kind}_${t.getFullYear()}${p(t.getMonth()+1)}${p(t.getDate())}-${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}.jpg`}
+function save(blob,kind,msg){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=fname(kind);document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);toast(msg)}
+function snap(){const vw=v.videoWidth,vh=v.videoHeight;if(!vw)return;const r=cr(),s=S.dz,m=S.mirror?-1:1;
+  const w=Math.min(vw,r.W/(s*r.k)),h=Math.min(vh,r.H/(s*r.k));
+  const cx=clamp(vw/2-(S.tx/(s*m))/r.k,w/2,vw-w/2),cy=clamp(vh/2-(S.ty/s)/r.k,h/2,vh-h/2);
+  const c=document.createElement('canvas');c.width=Math.round(w);c.height=Math.round(h);const g=c.getContext('2d');
+  if(S.mirror){g.translate(c.width,0);g.scale(-1,1)}
+  g.drawImage(v,cx-w/2,cy-h/2,w,h,0,0,c.width,c.height);
+  const fx=$('#fx');fx.classList.add('on');requestAnimationFrame(()=>requestAnimationFrame(()=>fx.classList.remove('on')));
+  c.toBlob(b=>b&&save(b,'frame',`Frame saved: ${c.width}×${c.height} real pixels, no upscaling`),'image/jpeg',.92)}
+async function hiRes(){if(!S.track)return;if(!('ImageCapture' in window))return snap();
+  toast('Taking full-res photo…');const ic=S.ic||new ImageCapture(S.track),p=S.photo||{},o={};
+  if(p.imageWidth&&p.imageWidth.max)o.imageWidth=p.imageWidth.max;if(p.imageHeight&&p.imageHeight.max)o.imageHeight=p.imageHeight.max;
+  if((p.fillLightMode||[]).includes(S.flash))o.fillLightMode=S.flash;
+  let blob;try{blob=await ic.takePhoto(o)}catch(e){try{blob=await ic.takePhoto()}catch(e2){toast('Photo failed: '+e2.name);return}}
+  save(blob,'photo','Full-res photo saved');setTimeout(()=>setZoom(S.z,true),600)}
+
+/* ---------- modules + info panes ---------- */
+function renderMods(){
+  $('#modPane').innerHTML=`<p class="note">Each button is one camera the browser can see, opened on its own by its device id; the page never merges them. The phone decides which modules are listed. Galaxy phones usually keep the telephotos inside the main back camera, so zooming that camera is the only way a browser can reach them, and only if the camera switches lenses itself.</p>
+  <p style="margin:12px 0 4px"><button class="btn" id="probe"${S.probing?' disabled':''}>${S.probing||'Identify all modules'}</button></p><p class="note">Opens each camera for about a second to read its limits and grab a thumbnail. Point the phone at something with detail first.</p>
+  <div class="cards">${S.devs.map((d,i)=>{const p=S.probes[d.deviceId]||{},m=meta(d),th=/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.thumb||'')?p.thumb:'';
+    const f=[m.facing==='user'?'Front':m.facing==='environment'?'Back':'',p.maxW?`stream up to ${p.maxW}×${p.maxH}`:'',p.zMax>p.zMin?`camera zoom ${fz(p.zMin)}–${fz(p.zMax)}×`:(p.seen?'no camera zoom':''),p.fps?`${Math.round(p.fps)} fps max`:'',p.focus&&p.focus.length?'focus: '+p.focus.join(', '):'',p.torch?'torch':'',p.err?'could not open: '+p.err:''].filter(Boolean).join(' · ');
+    return`<button class="card" data-i="${i}" aria-current="${!!S.cur&&S.cur.deviceId===d.deviceId}"><span class="th"${th?` style="background-image:url(${th})"`:''}></span><span><b>${esc(nameOf(d))}</b><small>${esc(m.label)}</small><small>${esc(f||'Not identified yet')}</small></span></button>`}).join('')}</div>`}
+$('#modPane').addEventListener('click',e=>{if(e.target.closest('#probe'))return probeAll();const c=e.target.closest('.card');if(c)openCam(S.devs[+c.dataset.i])});
+async function probeAll(){if(opening)return;opening=true;const back=S.cur;stopCam();
+  for(let i=0;i<S.devs.length;i++){const d=S.devs[i];S.probing=`Checking ${i+1} of ${S.devs.length}…`;renderMods();let st=null;
+    try{const vc={deviceId:{exact:d.deviceId}};if(sc().zoom)vc.zoom=true;st=await navigator.mediaDevices.getUserMedia({video:vc});
+      const t=st.getVideoTracks()[0],pv=document.createElement('video');pv.muted=true;pv.playsInline=true;pv.srcObject=st;await pv.play().catch(()=>{});await sleep(1000);
+      let th='';if(pv.videoWidth){const c=document.createElement('canvas'),k=200/Math.max(pv.videoWidth,pv.videoHeight);c.width=Math.round(pv.videoWidth*k);c.height=Math.round(pv.videoHeight*k);c.getContext('2d').drawImage(pv,0,0,c.width,c.height);th=c.toDataURL('image/jpeg',.7)}
+      rec(d,t.getCapabilities?t.getCapabilities():{},t.getSettings?t.getSettings():{},th)}
+    catch(e){S.probes[d.deviceId]=Object.assign(S.probes[d.deviceId]||{},{err:e.name})}
+    finally{if(st)st.getTracks().forEach(t=>t.stop())}
+    await sleep(300)}
+  S.probing='';LS.set('probes',S.probes);renderMods();renderChips();opening=false;if(back)openCam(back,true)}
+function renderInfo(){const d=S.cur,el=$('#infoPane');if(!d){el.innerHTML='';return}if(document.activeElement&&document.activeElement.id==='rn')return;const s=S.set||{};
+  const rows=[['Browser label',meta(d).label],['Device id',d.deviceId.slice(0,14)+'…'],['Facing',s.facingMode||'not reported'],
+    ['Stream',s.width&&s.height?`${s.width}×${s.height}${s.frameRate?' at '+Math.round(s.frameRate)+' fps':''}`:'–'],
+    ['Camera zoom now',s.zoom!=null?fz(s.zoom)+'×':'not reported'],['Camera zoom range',S.hasZoom?`${fz(S.camMin)}–${fz(S.camMax)}× (step ${S.camStep})`:'none'],
+    ['Page zoom now',fz(S.dz)+'×'],['Total',fz(S.z)+'×']];
+  el.innerHTML=`<h3>Name this module</h3><input type="text" id="rn" maxlength="24" value="${esc(S.names[d.deviceId]||'')}" placeholder="${esc(nameOf(d))}"><p class="note">For example “Ultra-wide”. Saved on this phone only.</p>
+  <h3>Now open</h3><table>${rows.map(r=>`<tr><th>${r[0]}</th><td>${esc(r[1])}</td></tr>`).join('')}</table>
+  <h3>Everything the camera reports</h3><pre>${esc(JSON.stringify(S.caps,null,1))}</pre><h3>Current settings</h3><pre>${esc(JSON.stringify(s,null,1))}</pre>`}
+$('#infoPane').addEventListener('change',e=>{if(e.target.id!=='rn'||!S.cur)return;const x=e.target.value.trim();if(x)S.names[S.cur.deviceId]=x;else delete S.names[S.cur.deviceId];LS.set('names',S.names);renderChips();renderMods()});
+
+function sheet(tab,stay){const sh=$('#sheet');if(!tab||(!stay&&sh.classList.contains('open')&&S.tab===tab)){sh.classList.remove('open');S.tab=null;return}
+  S.tab=tab;sh.classList.add('open');document.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));
+  document.querySelectorAll('[data-pane]').forEach(p=>p.hidden=p.dataset.pane!==tab);if(tab==='info')renderInfo()}
+
+/* ---------- start ---------- */
+function errText(e){const n=e&&e.name;return n==='NotAllowedError'?'Camera permission was refused, or this viewer blocks cameras. Open the file directly in Chrome, tap the icon left of the address, allow Camera, then try again.':n==='NotReadableError'?'The camera is busy. Close other apps using it and try again.':n==='NotFoundError'?'No camera was found.':n==='OverconstrainedError'?'That camera could not run with these settings.':'Camera error: '+(n||e)}
+async function start(){const msg=$('#stMsg'),go=$('#go');
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){msg.textContent='Camera access is not available here. Open this file directly in Chrome, or from an https address.';return}
+  go.disabled=true;go.textContent='Starting…';msg.textContent='';
+  try{const last=LS.get('last',null);let st;
+    try{st=await navigator.mediaDevices.getUserMedia({video:last?{deviceId:{exact:last}}:{facingMode:{ideal:'environment'}}})}
+    catch(e){if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e;st=await navigator.mediaDevices.getUserMedia({video:true})}
+    const id=st.getVideoTracks()[0].getSettings().deviceId;st.getTracks().forEach(t=>t.stop());
+    await listDevs();const d=S.devs.find(x=>x.deviceId===id)||S.devs[0];
+    $('#start').hidden=true;vf.classList.toggle('grid',S.grid);if(d)await openCam(d)}
+  catch(e){msg.textContent=errText(e);go.disabled=false;go.textContent='Try again'}}
+
+$('#go').addEventListener('click',start);
+$('#chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(b)openCam(S.devs[+b.dataset.i])});
+$('#zs').addEventListener('input',()=>{const lo=zLo(),hi=zHi();setZoom(lo*Math.pow(hi/lo,$('#zs').value/1000),false,true)});
+$('#pre').addEventListener('click',e=>{const b=e.target.closest('.pb');if(b)setZoom(+b.dataset.z)});
+$('#modBtn').addEventListener('click',()=>sheet('mod'));$('#setBtn').addEventListener('click',()=>sheet('ctl'));$('#shClose').addEventListener('click',()=>sheet(null));
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>sheet(b.dataset.tab,true)));
+$('#shut').addEventListener('click',snap);$('#hiBtn').addEventListener('click',hiRes);
+$('#torchBtn').addEventListener('click',()=>applyC({torch:!S.set.torch}));
+$('#fsBtn').addEventListener('click',()=>{try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}});
+document.addEventListener('keydown',e=>{if(e.target.matches('input,select'))return;if(e.key==='+'||e.key==='=')setZoom(S.z*1.25);if(e.key==='-')setZoom(S.z/1.25);if(e.key==='0')setZoom(1)});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.cur&&(!S.track||S.track.readyState==='ended'))reopen()});
+if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener)navigator.mediaDevices.addEventListener('devicechange',()=>{if(S.devs.length)listDevs().catch(()=>{})});
+v.addEventListener('resize',()=>{clampPan();xf()});
+const ro=new ResizeObserver(()=>{clampPan();xf()});ro.observe(vf);
+renderPresets();
+}
+</script>
+</body>
+</html>
