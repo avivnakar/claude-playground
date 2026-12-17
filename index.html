@@ -434,8 +434,11 @@ function sheet(tab,stay){const sh=$('#sheet');if(!tab||(!stay&&sh.classList.cont
 const BLOCKED='Camera is blocked for this site. In Chrome, tap the icon left of the address, then Permissions (or Site settings), set Camera to Allow, and reload. If Chrome itself has no camera access, allow it in Android Settings → Apps → Chrome → Permissions.';
 function errText(e){const n=e&&e.name;return n==='NotAllowedError'?BLOCKED:n==='NotReadableError'?'The camera is busy. Close other apps using it and try again.':n==='NotFoundError'?'No camera was found.':n==='OverconstrainedError'?'That camera could not run with these settings.':'Camera error: '+(n||e)}
 async function camPerm(){try{return(await navigator.permissions.query({name:'camera'})).state}catch(e){return'not reported'}}
+function browserName(){const u=navigator.userAgent,sb=u.match(/SamsungBrowser\/([\d.]+)/),ch=u.match(/Chrome\/(\d+)/),ff=u.match(/Firefox\/(\d+)/);
+  return/; wv\)/.test(u)?'in-app browser (Android WebView)':sb?'Samsung Internet '+sb[1]:ff?'Firefox '+ff[1]:/EdgA\//.test(u)?'Edge':ch?'Chrome '+ch[1]:'other'}
+const SILENT='The browser refused the camera without asking you, so the block is outside this site. Check, in order: (1) the page is open in the Chrome app itself, not inside another app — if you tapped a link in an app, use its menu → Open in Chrome; (2) Android Settings → Apps → Chrome (or the browser you use) → Permissions → Camera is set to "Allow only while using the app" or "Ask every time"; (3) the Camera access tile in quick settings is on.';
 async function diag(e){const md=navigator.mediaDevices;
-  $('#diagTxt').textContent=['Secure page: '+(window.isSecureContext?'yes':'no'),'Address type: '+location.protocol.replace(':',''),'Camera API: '+(md&&md.getUserMedia?'yes':'no'),
+  $('#diagTxt').textContent=['Browser: '+browserName(),'Secure page: '+(window.isSecureContext?'yes':'no'),'Address type: '+location.protocol.replace(':',''),'Camera API: '+(md&&md.getUserMedia?'yes':'no'),
     'Camera permission: '+await camPerm(),'Zoom-control permission: '+(ptzOk===null?'not asked':ptzOk?'granted':'refused (camera still works without it)'),
     'Last error: '+(e?e.name+(e.message?' – '+e.message:''):'none')].concat(window.__errs.length?['Page errors: '+window.__errs.join(' · ')]:[]).join('\n');
   $('#diag').hidden=false}
@@ -452,7 +455,7 @@ async function start(){const msg=$('#stMsg'),go=$('#go');
     if(!d)throw Object.assign(new Error('The browser listed no cameras'),{name:'NotFoundError'});
     if(!(await openCam(d)))throw S.lastErr||new Error('Camera did not open');
     $('#start').hidden=true;vf.classList.toggle('grid',S.grid);msg.textContent=''}
-  catch(e){clearTimeout(slow);msg.textContent=errText(e);go.disabled=false;go.textContent='Try again';diag(e)}}
+  catch(e){clearTimeout(slow);msg.textContent=e&&e.name==='NotAllowedError'&&await camPerm()!=='denied'?SILENT:errText(e);go.disabled=false;go.textContent='Try again';diag(e)}}
 
 $('#go').addEventListener('click',start);
 $('#chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(b)openCam(S.devs[+b.dataset.i])});
